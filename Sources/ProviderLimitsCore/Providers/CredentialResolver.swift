@@ -375,16 +375,23 @@ public enum ClaudeKeychain {
 
     /// Claude Code names the item for ~/.claude "Claude Code-credentials" and, for a CLAUDE_CONFIG_DIR login,
     /// appends "-" plus the first 8 hex chars of SHA-256 over that directory's path.
-    static func entries(home: URL) -> [Entry] {
+    /// Background workers and desktop sessions leave such items too, so only the default login and items that
+    /// belong to a `~/.claude*` directory with an account e-mail count; the others are skipped unread.
+    static func entries(
+        home: URL,
+        services: [String] = ClaudeKeychain.services(),
+        read: (String) -> Data? = { ClaudeKeychain.read(service: $0) }
+    ) -> [Entry] {
         let configDirs = ((try? FileManager.default.contentsOfDirectory(atPath: home.path)) ?? [])
             .filter { $0.hasPrefix(".claude") }
             .map { home.appendingPathComponent($0) }
-        return services().compactMap { name in
-            guard let data = read(service: name) else { return nil }
+        return services.compactMap { name in
             let profile = name == service
                 ? home.appendingPathComponent(".claude.json")
                 : configDirs.first { "\(service)-\(pathHash($0.path))" == name }?.appendingPathComponent(".claude.json")
-            return Entry(service: name, label: profile.flatMap(accountEmail), data: data)
+            let label = profile.flatMap(accountEmail)
+            guard name == service || label != nil, let data = read(name) else { return nil }
+            return Entry(service: name, label: label, data: data)
         }
     }
 

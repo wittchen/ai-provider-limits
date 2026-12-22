@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import SQLite3
 import Testing
@@ -72,6 +73,39 @@ struct CredentialSourcesTests {
                 return
             }
             #expect(fileCredentials.accessToken == "file-token")
+        }
+    }
+
+    @Test("Keychain logins without a named profile are skipped before their secret is read")
+    func keychainEntriesKeepOnlyDefaultLoginAndNamedProfiles() async throws {
+        try await withTemporaryHome { home in
+            func service(for directory: String) -> String {
+                let path = home.appendingPathComponent(directory).path
+                let hash = SHA256.hash(data: Data(path.utf8)).map { String(format: "%02x", $0) }.joined()
+                return "Claude Code-credentials-\(hash.prefix(8))"
+            }
+            func writeProfile(_ directory: String, _ json: [String: Any]) throws {
+                let url = home.appendingPathComponent(directory)
+                try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+                try JSONSerialization.data(withJSONObject: json).write(to: url.appendingPathComponent(".claude.json"))
+            }
+            try writeProfile(".claude-team", ["oauthAccount": ["emailAddress": "me@team.invalid"]])
+            try writeProfile(".claude-worker", ["numStartups": 1])
+
+            var secretsRead: [String] = []
+            let entries = ClaudeKeychain.entries(
+                home: home,
+                services: [
+                    "Claude Code-credentials", service(for: ".claude-team"),
+                    service(for: ".claude-worker"), "Claude Code-credentials-0000dead"
+                ],
+                read: { secretsRead.append($0); return Data("{}".utf8) }
+            )
+
+            let expected = ["Claude Code-credentials", service(for: ".claude-team")]
+            #expect(entries.map(\.service) == expected)
+            #expect(entries.map(\.label) == [nil, "me@team.invalid"])
+            #expect(secretsRead == expected)
         }
     }
 
