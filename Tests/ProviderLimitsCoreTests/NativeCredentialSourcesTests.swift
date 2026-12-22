@@ -110,19 +110,20 @@ struct NativeCredentialSourcesTests {
 
     @Test("Native Antigravity IDE parser rejects wire format anomalies without trapping")
     func nativeAntigravityWireFormatAnomalies() async throws {
-        try await withTemporaryHome { home in
-            let testCases: [(name: String, data: Data)] = [
-                ("overflowing-varint", Data([0x08, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01])),
-                ("truncated-varint", Data([0x08, 0x80])),
-                ("length-beyond-data", Data([0x0A, 0x64, 0x01, 0x02])),
-                ("wrong-sentinel", Data(base64Encoded: makeTopicWithSentinel(sentinelKey: "wrongSentinelKey", oauthData: makeOAuthData(token: "tok", expiry: 4000000000)))!),
-                ("corrupt-base64-row", Data(base64Encoded: makeTopicWithCorruptRow())!),
-                ("timestamp-overflow", Data(base64Encoded: makeTopicWithTimestampOverflow())!),
-                ("missing-token", Data(base64Encoded: makeTopicWithMissingToken())!)
-            ]
+        let testCases: [(name: String, data: Data)] = [
+            ("overflowing-varint", Data([0x08, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01])),
+            ("truncated-varint", Data([0x08, 0x80])),
+            ("length-beyond-data", Data([0x0A, 0x64, 0x01, 0x02])),
+            ("wrong-sentinel", Data(base64Encoded: makeTopicWithSentinel(sentinelKey: "wrongSentinelKey", oauthData: makeOAuthData(token: "tok", expiry: 4000000000)))!),
+            ("corrupt-base64-row", Data(base64Encoded: makeTopicWithCorruptRow())!),
+            ("timestamp-overflow", Data(base64Encoded: makeTopicWithTimestampOverflow())!),
+            ("missing-token", Data(base64Encoded: makeTopicWithMissingToken())!)
+        ]
 
-            for testCase in testCases {
-                try createAntigravityIDEDB(home: home, rawValue: testCase.data)
+        // The IDE stores Base64 text, so each case has to be encoded to get past that step and into the parser.
+        for testCase in testCases {
+            try await withTemporaryHome { home in
+                try createAntigravityIDEDB(home: home, topicBase64: testCase.data.base64EncodedString())
                 let resolver = CredentialResolver(
                     home: home,
                     environment: [:],
@@ -531,8 +532,7 @@ struct NativeCredentialSourcesTests {
     private func createAntigravityIDEDB(
         home: URL,
         topicBase64: String? = nil,
-        userStatusBase64: String? = nil,
-        rawValue: Data? = nil
+        userStatusBase64: String? = nil
     ) throws {
         let dbURL = home.appendingPathComponent(
             "Library/Application Support/Antigravity IDE/User/globalStorage/state.vscdb"
@@ -553,20 +553,7 @@ struct NativeCredentialSourcesTests {
             throw NSError(domain: "SQLite", code: 2)
         }
 
-        if let rawValue {
-            var stmt: OpaquePointer?
-            let insert = "INSERT INTO ItemTable (key, value) VALUES ('antigravityUnifiedStateSync.oauthToken', ?);"
-            guard sqlite3_prepare_v2(db, insert, -1, &stmt, nil) == SQLITE_OK else {
-                throw NSError(domain: "SQLite", code: 3)
-            }
-            defer { sqlite3_finalize(stmt) }
-            rawValue.withUnsafeBytes { ptr in
-                _ = sqlite3_bind_blob(stmt, 1, ptr.baseAddress, Int32(rawValue.count), nil)
-            }
-            guard sqlite3_step(stmt) == SQLITE_DONE else {
-                throw NSError(domain: "SQLite", code: 4)
-            }
-        } else if let topicBase64 {
+        if let topicBase64 {
             let insert = "INSERT INTO ItemTable (key, value) VALUES ('antigravityUnifiedStateSync.oauthToken', '\(topicBase64)');"
             guard sqlite3_exec(db, insert, nil, nil, nil) == SQLITE_OK else {
                 throw NSError(domain: "SQLite", code: 5)
